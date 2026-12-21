@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Untuk Nazla - Tulip Bouquet</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background-color: #050505;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    overflow: hidden;
+    font-family: Consolas, 'Courier New', monospace;
+    touch-action: manipulation;
+  }
+  canvas {
+    display: block;
+    box-shadow: 0 0 40px rgba(246, 112, 146, 0.15);
+  }
+  #controls {
+    position: fixed;
+    bottom: 14px;
+    right: 16px;
+    display: flex;
+    gap: 8px;
+    z-index: 10;
+  }
+  button {
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    color: #ddd;
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    backdrop-filter: blur(4px);
+  }
+  button:active { background: rgba(255, 255, 255, 0.25); }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="controls">
+  <button id="btnReplay">Replay</button>
+  <button id="btnPause">Pause</button>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  const INTRO_SECONDS = 4.0;
+  const LOOP_SECONDS = 11.0;
+  const TAU = Math.PI * 2;
+  const TULIPS = [
+    [0.05, -1.05], [-1.00, -0.85], [0.98, -0.72], [-1.60, -0.15],
+    [1.55, -0.15], [-0.52, -0.20], [0.55, -0.15], [-1.12, 0.62],
+    [1.08, 0.66], [0.08, 0.62], [-0.45, 1.25], [0.62, 1.30]
+  ];
+  const TOKENS = [
+    [" ", " ", " "],
+    ["(;)", "tulip()", "tulip{}bloom()"],
+    ["|;", "stem|", "stem()"],
+    [";,", "leaf;", "leaf()"],
+    ["*", "*o", "@*"],
+    [":;", "wrap=", "paper[]="],
+    ["=-", "bow()", "ribbon[]"],
+    ["~", "petal", "petal"]
+  ];
+  const USERNAME = "untuk nazla";
+
+  let W, H, cols, rows, cellW, cellH, fontSize;
+  let particles = [];
+  let vortexPetals = [];
+  let dust = [];
+  let startTime = performance.now();
+  let paused = false;
+  let pauseOffset = 0;
+  let pauseStart = 0;
+
+  let seed = 7;
+  function rand() {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  }
+  function uniform(a, b) { return a + (b - a) * rand(); }
+  function smoothstep(lo, hi, x) {
+    const t = Math.max(0, Math.min(1, (x - lo) / (hi - lo)));
+    return t * t * (3 - 2 * t);
+  }
+  function mixColor(c1, c2, t) {
+    return [
+      c1[0] + (c2[0] - c1[0]) * t,
+      c1[1] + (c2[1] - c1[1]) * t,
+      c1[2] + (c2[2] - c1[2]) * t
+    ];
+  }
+  function domeHeight(x, z) {
+    return 1.55 - 0.24 * x * x - 0.62 * z;
+  }
+
+  function buildScene() {
+    seed = 7;
+    particles = [];
+    const KNOT = [0, -2.30, 0];
+
+    for (let layer = 0; layer < 2; layer++) {
+      const corners = layer === 0 ? 5 : 7;
+      const turn = layer === 0 ? 0.5 : 0.1;
+      for (let i = 0; i < 65; i++) {
+        const s = i / 64;
+        for (let j = 0; j < 90; j++) {
+          const a = -Math.PI + (TAU * j) / 90;
+          const side = Math.abs(a) / Math.PI;
+          if (layer === 1 && side > 0.62 && s < 0.80) continue;
+          const wedge = Math.abs((((a / TAU) * corners + turn) % 1 + 1) % 1 * 2 - 1);
+          const limit = 0.35 + 0.50 * smoothstep(0, 0.55, side) + 0.10 * smoothstep(0.5, 1, side);
+          const q = s * (limit + 0.12 * wedge * smoothstep(0.05, 0.3, side) - 0.05 * layer);
+          const fold = Math.sin(a * 9 + 1.4 * layer) + 0.5 * Math.sin(a * 16 + 2.0);
+          const lip = smoothstep(0.80, 1.0, s) * (1 - smoothstep(0.35, 0.75, side));
+          let r = 0.30 + 2.35 * Math.pow(q, 0.80) + 0.10 * layer * smoothstep(0.1, 0.5, q) + 0.14 * lip;
+          r += 0.055 * fold * smoothstep(0, 0.2, q) * (1 - 0.6 * q);
+          const y = 5.0 * q - 0.16 * lip * lip;
+          const tone = Math.max(0, Math.min(1, 0.66 + 0.16 * fold * (1 - 0.6 * q) + 0.10 * s));
+          let col = mixColor([150, 108, 76], [250, 228, 196], tone);
+          col = mixColor(col, [255, 244, 216], 0.8 * smoothstep(0.975, 0.99, s));
+          particles.push({
+            ox: r * Math.sin(a), oy: y, oz: r * Math.cos(a),
+            lx: 0, ly: 0, lz: 0, dx: 0, dy: 0, dz: 0,
+            nx: Math.sin(a), ny: 0.3, nz: Math.cos(a),
+            col, mat: 5, delay: 0, arrive: 0.15 + 0.85 * q, phase: 0, bend: 0
+          });
+        }
+      }
+    }
+
+    for (let j = 0; j < 48; j++) {
+      const a = (TAU * j) / 48;
+      for (let i = -3; i <= 3; i++) {
+        const h = i / 3;
+        const tone = 0.6 + 0.3 * Math.cos(h * 7);
+        particles.push({
+          ox: 0, oy: 0, oz: 0,
+          lx: 0.40 * Math.sin(a), ly: 0.13 * h, lz: 0.40 * Math.cos(a),
+          dx: 0, dy: 0, dz: 0,
+          nx: Math.sin(a), ny: 0, nz: Math.cos(a),
+          col: mixColor([176, 78, 92], [255, 176, 180], tone),
+          mat: 6, delay: 0, arrive: 0.3, phase: 0, bend: 0
+        });
+      }
+    }
+    for (const sign of [-1, 1]) {
+      for (let i = 0; i < 45; i++) {
+        const t = i / 44;
+        const ang = t * TAU;
+        const lx = sign * Math.sin(ang * 0.5) * 1.15;
+        const ly = Math.sin(ang) * 0.42 + 0.12;
+        const lz = 0.52 + 0.15 * Math.sin(ang * 0.5);
+        for (let w = -2; w <= 2; w++) {
+          particles.push({
+            ox: 0, oy: 0, oz: 0,
+            lx, ly: ly + w * 0.035, lz,
+            dx: 0, dy: 0, dz: 0, nx: 0, ny: 0, nz: 1,
+            col: mixColor([176, 78, 92], [255, 176, 180], 0.6 + 0.3 * Math.sin(9 * t)),
+            mat: 6, delay: 0, arrive: 0.32 + 0.68 * t, phase: 0, bend: 0
+          });
+        }
+        const tx = sign * (0.25 + 0.85 * t * t);
+        const ty = -0.1 - 1.95 * t;
+        const tz = 0.52 + 0.30 * Math.sin(t * 2.5);
+        for (let w = -2; w <= 2; w++) {
+          particles.push({
+            ox: 0, oy: 0, oz: 0,
+            lx: tx + w * 0.035, ly: ty, lz,
+            dx: 0, dy: 0, dz: 0, nx: 0, ny: 0, nz: 1,
+            col: mixColor([176, 78, 92], [255, 176, 180], 0.55 + 0.35 * Math.cos(8 * t)),
+            mat: 6, delay: 0, arrive: 0.32 + 0.68 * t, phase: 0, bend: 0
+          });
+        }
+      }
+    }
+
+    TULIPS.forEach(([tx, tz], k) => {
+      const base = [tx, domeHeight(tx, tz), tz];
+      const end = [base[0] - KNOT[0], base[1] - KNOT[1], base[2] - KNOT[2]];
+      const delay = k / (TULIPS.length - 1);
+      const ph = uniform(0, TAU);
+      const size = uniform(0.88, 1.10);
+      const deep = uniform(0.0, 0.55);
+      const loose = uniform(0.35, 1.0);
+
+      for (let i = 0; i <= 28; i++) {
+        const t = i / 28;
+        const sx = end[0] * (3 * t * (1 - t) * (0.15 * (1 - t) + 0.75 * t) + t * t * t);
+        const sy = end[1] * (3 * t * (1 - t) * (0.35 * (1 - t) + 0.68 * t) + t * t * t);
+        const sz = end[2] * (3 * t * (1 - t) * (0.15 * (1 - t) + 0.75 * t) + t * t * t);
+        const bend = Math.pow(Math.max(0, Math.min(1.3, sy / 4.0)), 2);
+        for (let c = 0; c < 6; c++) {
+          const ca = (TAU * c) / 6;
+          particles.push({
+            ox: sx + 0.045 * Math.cos(ca), oy: sy, oz: sz + 0.045 * Math.sin(ca),
+            lx: 0, ly: 0, lz: 0, dx: 0, dy: 0, dz: 0,
+            nx: Math.cos(ca), ny: 0, nz: Math.sin(ca),
+            col: [112, 150, 70], mat: 2, delay, arrive: 0, phase: ph, bend,
+            hx: end[0], hy: end[1], hz: end[2]
+          });
+        }
+      }
+
+      const headBend = Math.pow(Math.max(0, Math.min(1.3, end[1] / 4.0)), 2);
+      const tiltX = end[0] * 0.14;
+      const tiltZ = end[2] * 0.14 + 0.12;
+      for (let petal = 0; petal < 6; petal++) {
+        const outer = petal % 2 === 0;
+        const pTurn = uniform(-0.1, 0.1);
+        const tall = uniform(0.93, 1.06);
+        const wave = uniform(0, TAU);
+        for (let si = 0; si <= 18; si++) {
+          const s = si / 18;
+          const outline = Math.pow(Math.sin(Math.PI * (0.15 + 0.62 * s)), 0.65) * Math.pow(1 - Math.pow(s, 6), 0.55);
+          for (let ui = -7; ui <= 7; ui++) {
+            const u = ui / 7;
+            const angle = (TAU * petal) / 6 + pTurn + (62 * Math.PI / 180) * outline * u;
+            const baseR = (0.04 + 0.85 * s - 0.78 * s * s) * 1.16 * ((outer ? 1.07 : 0.90) + 0.06 * u - 0.07 * u * u);
+            const openR = baseR + loose * 0.24 * s * s;
+            const hClosed = 1.24 * tall * s * (outer ? 1.0 : 1.04) * size;
+            const hOpen = hClosed - 0.05 * loose * Math.pow(s, 4);
+
+            const lx = baseR * Math.cos(angle) * size + tiltX * s;
+            const ly = hClosed;
+            const lz = baseR * Math.sin(angle) * size + tiltZ * s;
+
+            const ox2 = openR * Math.cos(angle) * size + tiltX * s * 1.2;
+            const oy2 = hOpen;
+            const oz2 = openR * Math.sin(angle) * size + tiltZ * s * 1.2;
+
+            const border = 0.70 + 0.07 * Math.sin(17 * s + wave) - 0.30 * smoothstep(0.55, 1.0, s);
+            const flame = smoothstep(border + 0.20, border - 0.22, Math.abs(u));
+            let col = mixColor([255, 230, 226], [246, 112, 146], flame * (0.55 + 0.45 * smoothstep(1.0, 0.6, s)));
+            const heart = Math.exp(-Math.pow(u / (0.48 - 0.22 * s), 2)) * smoothstep(0.98, 0.40, s);
+            col = mixColor(col, [206, 30, 86], Math.min(1, 0.72 * heart + deep * 0.45 * flame));
+            col = mixColor(col, [244, 226, 170], 0.85 * smoothstep(0.22, 0.02, s));
+            if (!outer) {
+              const shade = 0.92 - 0.34 * smoothstep(0.35, 0.95, Math.abs(u)) * smoothstep(0.98, 0.70, s);
+              col = [col[0] * shade, col[1] * shade, col[2] * shade];
+            }
+
+            particles.push({
+              ox: end[0], oy: end[1], oz: end[2],
+              lx, ly, lz, dx: ox2 - lx, dy: oy2 - ly, dz: oz2 - lz,
+              nx: Math.cos(angle), ny: 0.25, nz: Math.sin(angle),
+              col, mat: 1, delay, arrive: 0, phase: ph, bend: headBend,
+              hx: end[0], hy: end[1], hz: end[2]
+            });
+          }
+        }
+      }
+    });
+
+    for (let k = 0; k < 20; k++) {
+      const az = TAU * k * 0.618;
+      const reach = uniform(0.7, 1.75);
+      const x = reach * Math.sin(az);
+      const z = reach * Math.cos(az) * 0.8;
+      const end = [x - KNOT[0], domeHeight(x, z) - uniform(0, 0.55) - KNOT[1], z - KNOT[2]];
+      const delay = k / 20;
+      const ph = uniform(0, TAU);
+      const wMax = uniform(0.17, 0.25);
+      const sideX = -Math.cos(az), sideZ = Math.sin(az);
+      for (let i = 0; i <= 26; i++) {
+        const t = i / 26;
+        const px = end[0] * Math.pow(t, 1.1);
+        const py = end[1] * (1.25 * t - 0.25 * t * t);
+        const pz = end[2] * Math.pow(t, 1.1);
+        const width = wMax * Math.pow(Math.sin(Math.PI * Math.pow(t, 1.5)), 0.8);
+        const bend = Math.pow(Math.max(0, Math.min(1.3, py / 4.0)), 2);
+        for (let vi = -3; vi <= 3; vi++) {
+          const v = vi / 3;
+          const tone = Math.max(0, Math.min(1, 0.20 + 0.60 * t - 0.30 * Math.exp(-Math.pow(v / 0.16, 2))));
+          particles.push({
+            ox: px + sideX * width * v, oy: py, oz: pz + sideZ * width * v,
+            lx: 0, ly: 0, lz: 0, dx: 0, dy: 0, dz: 0,
+            nx: 0, ny: 1, nz: 0.3,
+            col: mixColor([22, 56, 26], [116, 160, 66], tone),
+            mat: 3, delay, arrive: 0, phase: ph, bend,
+            hx: end[0], hy: end[1], hz: end[2]
+          });
+        }
+      }
+    }
+
+    const blossomCols = [[255, 246, 224], [255, 246, 224], [236, 150, 168], [188, 196, 134]];
+    for (let k = 0; k < 40; k++) {
+      const az = TAU * k * 0.618;
+      const reach = 1.85 * Math.sqrt((k + 0.5) / 40);
+      let x = reach * Math.sin(az);
+      const z = reach * Math.cos(az) * (Math.cos(az) > 0 ? 0.55 : 0.85);
+      if (z > 0) x *= 0.82;
+      const lift = z < -0.3 ? 0.75 + 0.35 * rand() : 0.30 * rand() + 0.42;
+      const end = [x - KNOT[0], domeHeight(x, z) + lift - KNOT[1], z - KNOT[2]];
+      const delay = k / 40;
+      const ph = uniform(0, TAU);
+      const bCol = blossomCols[Math.floor(rand() * blossomCols.length)];
+
+      for (let i = 0; i <= 14; i++) {
+        const t = i / 14;
+        const sx = end[0] * t, sy = end[1] * t, sz = end[2] * t;
+        particles.push({
+          ox: sx, oy: sy, oz: sz,
+          lx: 0, ly: 0, lz: 0, dx: 0, dy: 0, dz: 0,
+          nx: 0, ny: 0.5, nz: 0.8,
+          col: [116, 136, 60], mat: 2, delay, arrive: 0, phase: ph,
+          bend: Math.pow(Math.max(0, sy / 4.0), 2),
+          hx: end[0], hy: end[1], hz: end[2]
+        });
+      }
+      for (let j = 0; j < 11; j++) {
+        const rt = uniform(0.80, 0.99);
+        const bx = end[0] * rt + uniform(-0.28, 0.28);
+        const by = end[1] * rt + uniform(0.05, 0.35);
+        const bz = end[2] * rt + uniform(-0.28, 0.28);
+        const shade = uniform(0.85, 1.05);
+        particles.push({
+          ox: bx, oy: by, oz: bz,
+          lx: 0, ly: 0, lz: 0, dx: 0, dy: 0, dz: 0,
+          nx: 0, ny: 0.4, nz: 0.9,
+          col: [bCol[0] * shade, bCol[1] * shade, bCol[2] * shade],
+          mat: 4, delay, arrive: 0, phase: ph,
+          bend: Math.pow(Math.max(0, by / 4.0), 2),
+          hx: end[0], hy: end[1], hz: end[2]
+        });
+      }
+    }
+
+    vortexPetals = [];
+    for (let i = 0; i < 160; i++) {
+      vortexPetals.push({
+        launch: (i / 160) * 0.48,
+        around: TAU * (i % 3) / 3 + uniform(-0.16, 0.16),
+        spread: uniform(0.92, 1.14),
+        start: (i * 0.618) % 1.0,
+        home: (i % 2 === 0 ? 1 : -1) * Math.pow(uniform(0.2, 1.0), 0.6) * 2.9,
+        depth: i % 4 === 0 ? 2.7 : -3.2,
+        drift: uniform(0, TAU),
+        spin: uniform(2, 5),
+        size: uniform(0.16, 0.28),
+        falling: i < 28
+      });
+    }
+
+    dust = [];
+    for (let i = 0; i < 65; i++) {
+      dust.push({
+        x: rand(), y: rand(), offset: rand(), glow: rand(),
+        speed: rand() > 0.5 ? 1 : 2,
+        ch: [".", "+", "*"][Math.floor(rand() * 3)]
+      });
+    }
+  }
+
+  function resize() {
+    const aspect = 9 / 16;
+    const winW = window.innerWidth;
+    const winH = window.innerHeight;
+    if (winW / winH > aspect) {
+      H = winH;
+      W = Math.round(H * aspect);
+    } else {
+      W = winW;
+      H = Math.round(W / aspect);
+    }
+    canvas.width = W;
+    canvas.height = H;
+    fontSize = Math.max(7, Math.round(W / 115));
+    ctx.font = `bold ${fontSize}px Consolas, 'Courier New', monospace`;
+    cellW = ctx.measureText("0").width;
+    cellH = Math.max(6, Math.round(fontSize * 0.95));
+    cols = Math.ceil(W / cellW);
+    rows = Math.ceil(H / cellH);
+  }
+
+  function render(now) {
+    requestAnimationFrame(render);
+    if (paused) return;
+
+    const seconds = (now - startTime - pauseOffset) / 1000;
+    const phase = TAU * (seconds - INTRO_SECONDS) / LOOP_SECONDS;
+    const tRaw = INTRO_SECONDS > 0 ? seconds / INTRO_SECONDS : 1.0;
+    const t = Math.min(tRaw, 1.0);
+
+    ctx.fillStyle = "#050505";
+    ctx.fillRect(0, 0, W, H);
+
+    const rayAlpha = 0.22 * smoothstep(0.15, 0.95, t);
+    if (rayAlpha > 0.005) {
+      const grad = ctx.createRadialGradient(W * 0.2, H * 0.15, 10, W * 0.45, H * 0.45, H * 0.85);
+      grad.addColorStop(0, `rgba(255, 186, 114, ${rayAlpha})`);
+      grad.addColorStop(0.5, `rgba(255, 140, 90, ${rayAlpha * 0.45})`);
+      grad.addColorStop(1, "rgba(5, 5, 5, 0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    const total = rows * cols;
+    const zBuf = new Float32Array(total).fill(1e9);
+    const rBuf = new Float32Array(total);
+    const gBuf = new Float32Array(total);
+    const bBuf = new Float32Array(total);
+    const mBuf = new Uint8Array(total);
+
+    const yaw = (23 * Math.PI / 180) * Math.sin(phase);
+    const tilt = 20 * Math.PI / 180;
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const cx = Math.cos(tilt), sx = Math.sin(tilt);
+    const focal = (W * 17.0) / 5.7;
+    const halfW = W / 2, halfH = H / 2;
+
+    const spans = [
+      [0, 1],
+      [0.14, 0.88],
+      [0.14, 0.88],
+      [0.14, 0.88],
+      [0.26, 0.92],
+      [0.00, 0.42],
+      [0.62, 0.97]
+    ];
+
+    let tulipBloomSum = 0, tulipBloomCnt = 0;
+
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      const [b0, e0] = spans[p.mat];
+      const isPlant = p.mat >= 1 && p.mat <= 4;
+      const len = (isPlant ? 0.52 : 1.0) * (e0 - b0);
+      const begin = b0 + p.delay * (e0 - b0 - len);
+      let grow = Math.max(0, Math.min(1, (t - begin) / len));
+      if (t < 1 && grow <= 0) continue;
+      if (t < 1 && p.arrive > 1.25 * grow) continue;
+
+      const glide = isPlant ? Math.pow(1 - grow, 2.4) : 0;
+      const bloomRaw = smoothstep(0, 1, (t - (0.52 + 0.35 * p.delay * 0.48)) / (0.65 * 0.48));
+      const bloom = bloomRaw * (1 - 0.22 * (0.5 - 0.5 * Math.cos(phase + p.phase * 0.3)));
+      if (p.mat === 1) { tulipBloomSum += bloom; tulipBloomCnt++; }
+
+      const spread = (p.mat === 5 && t < 1) ? (0.30 + 0.70 * smoothstep(0, 1, grow)) : 1.0;
+      let px = p.ox * spread + p.lx + p.dx * bloom;
+      let py = -2.30 + p.oy + p.ly + p.dy * bloom;
+      let pz = p.oz * spread + p.lz + p.dz * bloom;
+
+      const swayMult = p.bend * (1 - glide);
+      px += 0.05 * Math.sin(2 * phase + p.phase) * swayMult;
+      pz += 0.05 * Math.cos(phase + p.phase) * swayMult;
+
+      if (t < 1 && isPlant && glide > 0) {
+        const hLen = Math.hypot(p.hx, p.hy, p.hz) || 1;
+        const dist = 8.5 * glide;
+        px += (p.hx / hLen) * dist + 0.16 * glide * Math.sin(5 * grow + p.phase);
+        py += (p.hy / hLen) * dist;
+        pz += (p.hz / hLen) * dist;
+      }
+
+      const rx = px * cy - pz * sy;
+      const rz0 = px * sy + pz * cy;
+      const ry = py * cx - rz0 * sx;
+      const rz = py * sx + rz0 * cx;
+
+      const depth = 17.0 - rz;
+      if (depth <= 1.0) continue;
+      const scale = focal / depth;
+      const sx2d = halfW + scale * rx;
+      const sy2d = halfH - scale * (ry + 0.55);
+
+      const col = Math.floor(sx2d / cellW);
+      const row = Math.floor(sy2d / cellH);
+      if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
+
+      const idx = row * cols + col;
+      if (depth < zBuf[idx]) {
+        zBuf[idx] = depth;
+        mBuf[idx] = p.mat;
+
+        const across = rx * 0.80 + ry * 0.60 - rz * 0.25 + 0.9 * Math.sin(phase);
+        const sun = smoothstep(-0.35, 0.35, Math.sin(across * 1.55 + 0.9) + 0.45);
+        const light = (0.62 + 0.45 * sun) * (0.55 + 0.45 * smoothstep(0, 0.7, t)) * 1.35;
+        const glow = (t < 1 && p.mat === 5)
+          ? 0.85 * Math.exp(-(1.25 * grow - p.arrive) / 0.07) * smoothstep(1.0, 0.8, grow)
+          : 0;
+
+        rBuf[idx] = Math.min(255, p.col[0] * light + 255 * glow);
+        gBuf[idx] = Math.min(255, p.col[1] * light + 214 * glow);
+        bBuf[idx] = Math.min(255, p.col[2] * light + 140 * glow);
+      }
+    }
+
+    for (let i = 0; i < vortexPetals.length; i++) {
+      const vp = vortexPetals[i];
+      if (t >= 1 && !vp.falling) continue;
+      const fall = (vp.start + phase / TAU) % 1.0;
+      let px = vp.home + 0.40 * Math.sin(phase + vp.drift);
+      let py = 5.7 - 11.6 * fall;
+      let pz = vp.depth;
+
+      if (t < 1) {
+        const p = Math.max(0, Math.min(1, (t - vp.launch) / 0.52));
+        const orbit = vp.around + TAU * 1.6 * Math.pow(p, 0.85);
+        const rad = vp.spread * (1.30 + 2.30 * Math.pow(p, 0.75));
+        const h = -5.4 + 11.6 * Math.pow(p, 1.15);
+        const toward = rad * Math.cos(orbit);
+        const sx2 = rad * Math.sin(orbit);
+        const sy2 = h * cx - toward * sx;
+        const sz2 = h * sx + toward * cx;
+        const settle = vp.falling ? smoothstep(0.50, 1.0, t) : 0;
+        px = sx2 + (px - sx2) * settle;
+        py = sy2 + (py - sy2) * settle;
+        pz = sz2 + (pz - sz2) * settle;
+      }
+
+      const depth = 17.0 - pz;
+      const scale = focal / depth;
+      const col = Math.floor((halfW + scale * px) / cellW);
+      const row = Math.floor((halfH - scale * (py + 0.55)) / cellH);
+      if (col >= 0 && col < cols && row >= 0 && row < rows) {
+        const idx = row * cols + col;
+        if (depth < zBuf[idx]) {
+          zBuf[idx] = depth;
+          mBuf[idx] = 7;
+          rBuf[idx] = 252; gBuf[idx] = 148; bBuf[idx] = 176;
+        }
+      }
+    }
+
+    ctx.font = `bold ${fontSize}px Consolas, 'Courier New', monospace`;
+    ctx.textBaseline = "top";
+    let letters = 0;
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const idx = r * cols + c;
+        const mat = mBuf[idx];
+        if (mat === 0) continue;
+        const lum = 0.30 * rBuf[idx] + 0.59 * gBuf[idx] + 0.11 * bBuf[idx];
+        if (lum < 10) continue;
+
+        const tier = (lum > 65 ? 1 : 0) + (lum > 140 ? 1 : 0);
+        const tok = TOKENS[mat][tier];
+        const ch = tok[(c + 5 * r) % tok.length];
+        if (ch === " ") continue;
+
+        letters++;
+        ctx.fillStyle = `rgb(${rBuf[idx] | 0},${gBuf[idx] | 0},${bBuf[idx] | 0})`;
+        ctx.fillText(ch, c * cellW, r * cellH);
+      }
+    }
+
+    const turn = phase / TAU;
+    for (const d of dust) {
+      const at = ((d.y - d.speed * turn) % 1 + 1) % 1;
+      const px = (d.x + 0.02 * Math.sin(phase + TAU * d.offset)) * W;
+      const py = at * H;
+      const r = Math.floor(py / cellH), c = Math.floor(px / cellW);
+      if (r >= 0 && r < rows && c >= 0 && c < cols && mBuf[r * cols + c] === 0) {
+        const shine = Math.pow(0.5 + 0.5 * Math.sin(3 * phase + TAU * d.glow), 2) * Math.sin(Math.PI * at);
+        const alpha = shine * smoothstep(0.3, 1.0, t);
+        if (alpha > 0.05) {
+          ctx.fillStyle = `rgba(255, 206, 130, ${alpha.toFixed(2)})`;
+          ctx.fillText(d.ch, px, py);
+        }
+      }
+    }
+
+    const bloomPct = tulipBloomCnt > 0 ? Math.round((tulipBloomSum / tulipBloomCnt) * 100) : 0;
+    const hudSize = Math.max(11, Math.round(W / 44));
+    const margin = Math.round(W * 0.05);
+    const lineH = Math.round(hudSize * 1.3);
+    ctx.font = `${hudSize}px Consolas, 'Courier New', monospace`;
+
+    ctx.fillStyle = "rgb(195, 195, 195)";
+    ctx.fillText(USERNAME, margin, H - margin - lineH * 3);
+    ctx.fillStyle = "rgb(135, 135, 135)";
+    ctx.fillText(`tulips 12   bloom ${bloomPct}%`, margin, H - margin - lineH * 2);
+    ctx.fillText(`letters ${letters.toLocaleString()}`, margin, H - margin - lineH);
+  }
+
+  document.getElementById('btnReplay').onclick = () => {
+    startTime = performance.now();
+    pauseOffset = 0;
+    paused = false;
+    document.getElementById('btnPause').textContent = "Pause";
+  };
+
+  document.getElementById('btnPause').onclick = (e) => {
+    paused = !paused;
+    if (paused) {
+      pauseStart = performance.now();
+      e.target.textContent = "Play";
+    } else {
+      pauseOffset += performance.now() - pauseStart;
+      e.target.textContent = "Pause";
+    }
+  };
+
+  window.addEventListener('resize', resize);
+  resize();
+  buildScene();
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
